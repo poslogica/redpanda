@@ -52,7 +52,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       -X ${ver_pkg}.hostOs=linux -X ${ver_pkg}.hostArch=amd64" \
       ./cmd/rpk
 
-FROM redpandadata/redpanda:v26.2.2 AS patched
+# Runtime rootfs: upstream's published image, pinned by immutable digest so a
+# rebuild cannot pick up a different one. It is the last third-party base in
+# this entry; building Redpanda from source (bazel + seastar C++) is the only
+# way to remove it and is tracked separately.
+FROM redpandadata/redpanda:v26.2.2@sha256:468bd13a9f2bd24794cb7fddc867c767fb1008b9a07b297b89fde48c564d7d96 AS patched
 USER root
 # Weekly cache-buster: SonicSort's build scripts pass the current ISO week,
 # so the Debian upgrade below re-runs at least weekly.
