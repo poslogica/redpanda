@@ -69,7 +69,8 @@ COPY . .
 # cache mount keeps the external repositories and compiled objects between
 # builds instead of baking them into the image.
 RUN --mount=type=cache,target=/root/.cache/bazel \
-    bazel build //src/v/redpanda:redpanda --config=release --strip=always \
+    mkdir -p /out \
+ && bazel build //src/v/redpanda:redpanda --config=release --strip=always \
  && cp bazel-bin/src/v/redpanda/redpanda /out/redpanda
 
 # ---------------------------------------------------------------- runtime ----
