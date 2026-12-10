@@ -52,7 +52,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       bash ca-certificates curl git openjdk-25-jdk-headless python3 unzip xz-utils \
       build-essential autoconf automake libtool m4 perl bison flex pkg-config \
-      patch cmake gettext texinfo \
+      patch cmake gettext texinfo patchelf \
  && rm -rf /var/lib/apt/lists/*
 # The JDK Debian names after the architecture is the one JAVA_HOME points at.
 RUN mkdir -p /opt/java \
@@ -75,6 +75,10 @@ RUN --mount=type=cache,target=/root/.cache/bazel \
  && find bazel-bin/src/v/redpanda/redpanda.runfiles -name '*.so*' \
       -exec cp -L {} /out/solib/ \; \
  && test -n "$(ls -A /out/solib)" \
+ # rpk starts the broker with a sanitised environment, so the libraries must be
+ # found through the binary itself: upstream's layout is bin/ + lib/ with an
+ # $ORIGIN/../lib RPATH, which is what this sets.
+ && patchelf --set-rpath '$ORIGIN/../lib' /out/redpanda \
  && ls /out/solib
 
 # ---------------------------------------------------------------- runtime ----
@@ -92,16 +96,16 @@ RUN set -eux; \
     useradd -u 101 -g redpanda -M -d /var/lib/redpanda -s /usr/sbin/nologin redpanda; \
     install -d -o 101 -g 101 /var/lib/redpanda/data /etc/redpanda
 
-COPY --from=build /out/redpanda /usr/bin/redpanda
-# bazel builds krb5 and OpenSSL itself and the broker's RUNPATH points into its
-# _solib trees, so the image carries those libraries (upstream bundles its
-# runtime libraries in /opt/redpanda/lib for the same reason) and puts them on
-# LD_LIBRARY_PATH.
+COPY --from=build /out/redpanda /opt/redpanda/bin/redpanda
+# bazel builds krb5 and OpenSSL itself and the broker carries an
+# $ORIGIN/../lib RPATH (set in the build stage), so the libraries live beside
+# the binary as in upstream's image -- rpk starts the broker with a sanitised
+# environment, so LD_LIBRARY_PATH would not reach it.
 COPY --from=build /out/solib/ /opt/redpanda/lib/
+RUN ln -s /opt/redpanda/bin/redpanda /usr/bin/redpanda
 COPY --from=rpk /out/rpk /usr/bin/rpk
 COPY --chmod=0755 sonicsort/entrypoint.sh /entrypoint.sh
 COPY sonicsort/redpanda.yaml /etc/redpanda/redpanda.yaml
-ENV LD_LIBRARY_PATH=/opt/redpanda/lib
 # rpk rewrites /etc/redpanda/redpanda.yaml at startup (it writes a temp file and
 # chowns it), and the broker writes under /var/lib/redpanda, so both belong to
 # the runtime user -- as they do in upstream's image.
