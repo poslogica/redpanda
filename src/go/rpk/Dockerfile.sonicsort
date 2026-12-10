@@ -26,11 +26,13 @@
 ARG RPK_VERSION=v26.2.2
 # basewarden's Debian base, for its patched zlib1g (CVE-2026-85091; see
 # poslogica/debuerreotype sonicsort/Dockerfile). basewarden passes it.
-ARG DEBIAN_BASE=basewarden-debian:local
+ARG DEBIAN_BASE=basewarden-debian:basewarden
+# The rpk compiler is our own Go build, not golang:1.27-alpine.
+ARG GOLANG_BASE=basewarden-golang:basewarden
 
 FROM ${DEBIAN_BASE} AS debian
 
-FROM golang:1.27-alpine AS rpk
+FROM ${GOLANG_BASE} AS rpk
 ARG RPK_VERSION
 ARG COMMIT_ID=unknown
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
