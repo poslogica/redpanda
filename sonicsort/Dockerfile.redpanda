@@ -72,8 +72,9 @@ RUN --mount=type=cache,target=/root/.cache/bazel \
     mkdir -p /out/solib \
  && bazel build //src/v/redpanda:redpanda --config=release --strip=always \
  && cp bazel-bin/src/v/redpanda/redpanda /out/redpanda \
- && find bazel-bin/src/v/redpanda/redpanda.runfiles -name '*.so*' -type f \
+ && find bazel-bin/src/v/redpanda/redpanda.runfiles -name '*.so*' \
       -exec cp -L {} /out/solib/ \; \
+ && test -n "$(ls -A /out/solib)" \
  && ls /out/solib
 
 # ---------------------------------------------------------------- runtime ----
