@@ -69,10 +69,12 @@ COPY . .
 # cache mount keeps the external repositories and compiled objects between
 # builds instead of baking them into the image.
 RUN --mount=type=cache,target=/root/.cache/bazel \
-    mkdir -p /out \
+    mkdir -p /out/solib \
  && bazel build //src/v/redpanda:redpanda --config=release --strip=always \
  && cp bazel-bin/src/v/redpanda/redpanda /out/redpanda \
- && cp "$(find /root/.cache/bazel -name 'libcom_err.so.3' -type f -print -quit)" /out/libcom_err.so.3
+ && find bazel-bin/src/v/redpanda/redpanda.runfiles -name '*.so*' -type f \
+      -exec cp -L {} /out/solib/ \; \
+ && ls /out/solib
 
 # ---------------------------------------------------------------- runtime ----
 FROM ${DEBIAN_BASE} AS runtime
@@ -83,25 +85,26 @@ RUN set -eux; \
     apt-get update; \
     apt-get -y upgrade; \
     apt-get install -y --no-install-recommends \
-        libcom-err2 libgssapi-krb5-2 libk5crypto3 libkrb5-3 libkrb5support0 \
-        libssl3t64 libstdc++6 libzstd1 zlib1g; \
+        libstdc++6 libzstd1 zlib1g; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 101 redpanda; \
     useradd -u 101 -g redpanda -M -d /var/lib/redpanda -s /usr/sbin/nologin redpanda; \
     install -d -o 101 -g 101 /var/lib/redpanda/data /etc/redpanda
 
 COPY --from=build /out/redpanda /usr/bin/redpanda
-# The broker links against the bazel toolchain's libcom_err (soname 3); Debian
-# trixie ships soname 2, so carry that one library beside it (upstream bundles
-# its runtime libs for the same reason).
-COPY --from=build /out/libcom_err.so.3 /usr/local/lib/libcom_err.so.3
+# bazel builds krb5 and OpenSSL itself and the broker's RUNPATH points into its
+# _solib trees, so the image carries those libraries (upstream bundles its
+# runtime libraries in /opt/redpanda/lib for the same reason) and puts them on
+# LD_LIBRARY_PATH.
+COPY --from=build /out/solib/ /opt/redpanda/lib/
 COPY --from=rpk /out/rpk /usr/bin/rpk
 COPY --chmod=0755 sonicsort/entrypoint.sh /entrypoint.sh
 COPY sonicsort/redpanda.yaml /etc/redpanda/redpanda.yaml
 # Fail the build, not the deployment, if either binary is unusable.
-RUN ldconfig && /usr/bin/rpk --version && /usr/bin/redpanda --version
+RUN /usr/bin/rpk --version && /usr/bin/redpanda --version
 
-ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LD_LIBRARY_PATH=/opt/redpanda/lib
 USER redpanda
 EXPOSE 8081 8082 9092 9644
 VOLUME ["/var/lib/redpanda/data"]
