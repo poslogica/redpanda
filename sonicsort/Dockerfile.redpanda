@@ -102,8 +102,11 @@ COPY --from=rpk /out/rpk /usr/bin/rpk
 COPY --chmod=0755 sonicsort/entrypoint.sh /entrypoint.sh
 COPY sonicsort/redpanda.yaml /etc/redpanda/redpanda.yaml
 ENV LD_LIBRARY_PATH=/opt/redpanda/lib
-# Fail the build, not the deployment, if either binary is unusable.
-RUN /usr/bin/rpk --version && /usr/bin/redpanda --version
+# rpk rewrites /etc/redpanda/redpanda.yaml at startup (it writes a temp file and
+# chowns it), and the broker writes under /var/lib/redpanda, so both belong to
+# the runtime user -- as they do in upstream's image.
+RUN chown -R 101:101 /etc/redpanda /var/lib/redpanda \
+ && /usr/bin/rpk --version && /usr/bin/redpanda --version
 
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 USER redpanda
