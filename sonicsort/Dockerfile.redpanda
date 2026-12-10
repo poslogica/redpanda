@@ -71,7 +71,8 @@ COPY . .
 RUN --mount=type=cache,target=/root/.cache/bazel \
     mkdir -p /out \
  && bazel build //src/v/redpanda:redpanda --config=release --strip=always \
- && cp bazel-bin/src/v/redpanda/redpanda /out/redpanda
+ && cp bazel-bin/src/v/redpanda/redpanda /out/redpanda \
+ && cp "$(find /root/.cache/bazel -name 'libcom_err.so.3' -type f -print -quit)" /out/libcom_err.so.3
 
 # ---------------------------------------------------------------- runtime ----
 FROM ${DEBIAN_BASE} AS runtime
@@ -90,11 +91,15 @@ RUN set -eux; \
     install -d -o 101 -g 101 /var/lib/redpanda/data /etc/redpanda
 
 COPY --from=build /out/redpanda /usr/bin/redpanda
+# The broker links against the bazel toolchain's libcom_err (soname 3); Debian
+# trixie ships soname 2, so carry that one library beside it (upstream bundles
+# its runtime libs for the same reason).
+COPY --from=build /out/libcom_err.so.3 /usr/local/lib/libcom_err.so.3
 COPY --from=rpk /out/rpk /usr/bin/rpk
 COPY --chmod=0755 sonicsort/entrypoint.sh /entrypoint.sh
 COPY sonicsort/redpanda.yaml /etc/redpanda/redpanda.yaml
 # Fail the build, not the deployment, if either binary is unusable.
-RUN /usr/bin/rpk version && /usr/bin/redpanda --version
+RUN ldconfig && /usr/bin/rpk --version && /usr/bin/redpanda --version
 
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 USER redpanda
