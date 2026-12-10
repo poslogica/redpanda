@@ -1,0 +1,103 @@
+# syntax=docker/dockerfile:1
+#
+# Redpanda built from this fork's source, on basewarden's Debian base: the
+# broker (C++/Seastar) is compiled by bazel and rpk by Go, so no
+# redpandadata/redpanda image is pulled anywhere in the chain.
+#
+# The build context is the repository root, because bazel needs the whole
+# tree:
+#
+#   docker build -f sonicsort/Dockerfile.redpanda .
+#
+# The runtime stage reproduces the upstream image's contract, so the compose
+# and k8s manifests are unchanged: rpk is the entrypoint and starts the
+# broker, /etc/redpanda/redpanda.yaml is the default config (k8s seeds its
+# emptyDir from it), user redpanda is uid 101 and /var/lib/redpanda/data is
+# the volume. sonicsort/entrypoint.sh is upstream's script, ported verbatim.
+#
+# The bazel build needs a full toolchain in the build stage: foreign_cc
+# dependencies (openssl, hwloc, krb5, liburing) run configure/make inside
+# bazel's sandbox, so without make/gcc/autoconf they fail with exit 127.
+
+ARG DEBIAN_BASE=basewarden-debian:basewarden
+ARG GOLANG_BASE=basewarden-golang:basewarden
+ARG RPK_VERSION=v26.2.2
+
+# ---------------------------------------------------------------- rpk (Go) ---
+FROM ${GOLANG_BASE} AS rpk
+ARG RPK_VERSION
+ARG COMMIT_ID=unknown
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /src
+COPY src/go/rpk/go.mod src/go/rpk/go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY src/go/rpk/ .
+# Same -X stamps as build.sh.
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    ver_pkg=github.com/redpanda-data/redpanda/src/go/rpk/pkg/cli/version && \
+    cont_pkg=github.com/redpanda-data/redpanda/src/go/rpk/pkg/cli/container/containerutil && \
+    go build -trimpath -o /out/rpk -ldflags "-s -w \
+      -X ${ver_pkg}.version=${RPK_VERSION} \
+      -X ${ver_pkg}.rev=$(echo ${COMMIT_ID} | cut -c1-12) \
+      -X ${cont_pkg}.tag=${RPK_VERSION} \
+      -X ${ver_pkg}.buildTime=$(date -Iseconds) \
+      -X ${ver_pkg}.hostOs=linux" \
+      ./cmd/rpk
+
+# ---------------------------------------------------------- redpanda (bazel) --
+FROM ${DEBIAN_BASE} AS build
+ARG DEBIAN_FRONTEND=noninteractive
+ARG TARGETARCH
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash ca-certificates curl git openjdk-25-jdk-headless python3 unzip xz-utils \
+      build-essential autoconf automake libtool m4 perl bison flex pkg-config \
+      patch cmake gettext texinfo \
+ && rm -rf /var/lib/apt/lists/*
+# The JDK Debian names after the architecture is the one JAVA_HOME points at.
+RUN mkdir -p /opt/java \
+ && ln -s "$(ls -d /usr/lib/jvm/java-25-openjdk-* | head -n1)" /opt/java/openjdk
+ENV JAVA_HOME=/opt/java/openjdk
+# bazelisk reads .bazelversion (9.1.0); the binary comes from its GitHub release.
+RUN curl -fsSL -o /usr/local/bin/bazelisk \
+      "https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-${TARGETARCH}" \
+ && chmod +x /usr/local/bin/bazelisk \
+ && ln -s /usr/local/bin/bazelisk /usr/local/bin/bazel
+WORKDIR /src
+COPY . .
+# --strip=always turns the 2.1 GB unstripped binary into ~233 MB; the bazel
+# cache mount keeps the external repositories and compiled objects between
+# builds instead of baking them into the image.
+RUN --mount=type=cache,target=/root/.cache/bazel \
+    bazel build //src/v/redpanda:redpanda --config=release --strip=always \
+ && cp bazel-bin/src/v/redpanda/redpanda /out/redpanda
+
+# ---------------------------------------------------------------- runtime ----
+FROM ${DEBIAN_BASE} AS runtime
+# Weekly cache-buster, and the distro upgrade below picks up Debian's fixes.
+ARG OS_PATCH_WEEK=unset
+RUN set -eux; \
+    echo "OS_PATCH_WEEK=${OS_PATCH_WEEK}"; \
+    apt-get update; \
+    apt-get -y upgrade; \
+    apt-get install -y --no-install-recommends \
+        libcom-err2 libgssapi-krb5-2 libk5crypto3 libkrb5-3 libkrb5support0 \
+        libssl3t64 libstdc++6 libzstd1 zlib1g; \
+    rm -rf /var/lib/apt/lists/*; \
+    groupadd -g 101 redpanda; \
+    useradd -u 101 -g redpanda -M -d /var/lib/redpanda -s /usr/sbin/nologin redpanda; \
+    install -d -o 101 -g 101 /var/lib/redpanda/data /etc/redpanda
+
+COPY --from=build /out/redpanda /usr/bin/redpanda
+COPY --from=rpk /out/rpk /usr/bin/rpk
+COPY --chmod=0755 sonicsort/entrypoint.sh /entrypoint.sh
+COPY sonicsort/redpanda.yaml /etc/redpanda/redpanda.yaml
+# Fail the build, not the deployment, if either binary is unusable.
+RUN /usr/bin/rpk version && /usr/bin/redpanda --version
+
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+USER redpanda
+EXPOSE 8081 8082 9092 9644
+VOLUME ["/var/lib/redpanda/data"]
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["redpanda", "start", "--overprovisioned"]

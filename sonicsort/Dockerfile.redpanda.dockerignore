@@ -1,0 +1,5 @@
+# The bazel build needs the source tree; .git and the bazel symlinks are noise
+# in the build context. Upstream ignores /.dockerignore, so this is the
+# Dockerfile-specific form BuildKit reads instead.
+.git
+bazel-*
