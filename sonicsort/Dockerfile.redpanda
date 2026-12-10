@@ -100,11 +100,11 @@ COPY --from=build /out/solib/ /opt/redpanda/lib/
 COPY --from=rpk /out/rpk /usr/bin/rpk
 COPY --chmod=0755 sonicsort/entrypoint.sh /entrypoint.sh
 COPY sonicsort/redpanda.yaml /etc/redpanda/redpanda.yaml
+ENV LD_LIBRARY_PATH=/opt/redpanda/lib
 # Fail the build, not the deployment, if either binary is unusable.
 RUN /usr/bin/rpk --version && /usr/bin/redpanda --version
 
-ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    LD_LIBRARY_PATH=/opt/redpanda/lib
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 USER redpanda
 EXPOSE 8081 8082 9092 9644
 VOLUME ["/var/lib/redpanda/data"]
