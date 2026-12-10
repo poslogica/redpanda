@@ -48,6 +48,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM ${DEBIAN_BASE} AS build
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TARGETARCH
+# The broker's version string comes from bazel workspace-status variables, and
+# basewarden passes the tag and HEAD as build args (sonicsort/stamp_vars.sh).
+ARG RPK_VERSION=v26.2.2
+ARG COMMIT_ID=unknown
+ENV RPK_VERSION=${RPK_VERSION} COMMIT_ID=${COMMIT_ID}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       bash ca-certificates curl git openjdk-25-jdk-headless python3 unzip xz-utils \
@@ -71,6 +76,7 @@ COPY . .
 RUN --mount=type=cache,target=/root/.cache/bazel \
     mkdir -p /out/solib \
  && bazel build //src/v/redpanda:redpanda --config=release --strip=always \
+      --stamp --workspace_status_command=sonicsort/stamp_vars.sh \
  && cp bazel-bin/src/v/redpanda/redpanda /out/redpanda \
  && find bazel-bin/src/v/redpanda/redpanda.runfiles -name '*.so*' \
       -exec cp -L {} /out/solib/ \; \
